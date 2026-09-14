@@ -51,7 +51,7 @@ impl TimeEmbedding {
         let freqs_vec: Vec<f32> = freqs.to_vec1()?;
         let f_min = freqs_vec.iter().cloned().fold(f32::INFINITY, f32::min);
         let f_max = freqs_vec.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        eprintln!("[TimeEmbed] freqs range: [{:.2}, {:.2}]", f_min, f_max);
+        log::debug!("[TimeEmbed] freqs range: [{:.2}, {:.2}]", f_min, f_max);
 
         // MLP: 256 -> 512 -> 512
         let mlp_0 = candle_nn::linear(256, hidden_dim, vb.pp("mlp.0"))?;
@@ -64,7 +64,7 @@ impl TimeEmbedding {
         let alpha_vec: Vec<f32> = alpha.to_vec1()?;
         let a_min = alpha_vec.iter().cloned().fold(f32::INFINITY, f32::min);
         let a_max = alpha_vec.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        eprintln!("[TimeEmbed] alpha range: [{:.4}, {:.4}]", a_min, a_max);
+        log::debug!("[TimeEmbed] alpha range: [{:.4}, {:.4}]", a_min, a_max);
 
         Ok(Self {
             freqs,
@@ -240,7 +240,7 @@ impl FinalLayer {
             let shift_max = shift_flat.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
             let scale_min = scale_flat.iter().cloned().fold(f32::INFINITY, f32::min);
             let scale_max = scale_flat.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-            eprintln!(
+            log::debug!(
                 "[FinalLayer] shift range=[{:.4}, {:.4}], scale range=[{:.4}, {:.4}]",
                 shift_min, shift_max, scale_min, scale_max
             );
@@ -257,7 +257,7 @@ impl FinalLayer {
             let h_flat: Vec<f32> = h.flatten_all()?.to_vec1()?;
             let h_min = h_flat.iter().cloned().fold(f32::INFINITY, f32::min);
             let h_max = h_flat.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-            eprintln!("[FinalLayer] after modulation: range=[{:.4}, {:.4}]", h_min, h_max);
+            log::debug!("[FinalLayer] after modulation: range=[{:.4}, {:.4}]", h_min, h_max);
         }
 
         // Project to latent
@@ -342,17 +342,17 @@ impl FlowNet {
         let cond_flat: Vec<f32> = cond.flatten_all()?.to_vec1()?;
         let c_mean = cond_flat.iter().sum::<f32>() / cond_flat.len() as f32;
         let c_std = (cond_flat.iter().map(|x| (x - c_mean).powi(2)).sum::<f32>() / cond_flat.len() as f32).sqrt();
-        eprintln!(
+        log::debug!(
             "[FlowNet] conditioning (after cond_embed) first 8: {:?}",
             &cond_flat[..8.min(cond_flat.len())]
         );
-        eprintln!("[FlowNet] conditioning: mean={:.4}, std={:.4}", c_mean, c_std);
+        log::debug!("[FlowNet] conditioning: mean={:.4}, std={:.4}", c_mean, c_std);
 
         // Start from noise (x_0 in LSD notation)
         // If noise_override is provided (from captured Python noise tensors),
         // use it directly to eliminate RNG differences for correlation testing.
         let mut current = if let Some(noise) = noise_override {
-            eprintln!("[FlowNet] Using pre-captured noise tensor (shape: {:?})", noise.dims());
+            log::debug!("[FlowNet] Using pre-captured noise tensor (shape: {:?})", noise.dims());
             // Python noise is (batch, ldim) i.e. (1, 32) — reshape to (batch, 1, ldim)
             if noise.dims().len() == 2 {
                 noise.unsqueeze(1)?
@@ -403,9 +403,9 @@ impl FlowNet {
                 let v_mean = vel_flat.iter().sum::<f32>() / vel_flat.len() as f32;
                 let v_max = vel_flat.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 if step == 0 {
-                    eprintln!("[FlowNet-Step0] velocity first 8: {:?}", &vel_flat[..8.min(vel_flat.len())]);
+                    log::debug!("[FlowNet-Step0] velocity first 8: {:?}", &vel_flat[..8.min(vel_flat.len())]);
                 }
-                eprintln!(
+                log::debug!(
                     "[FlowNet] step {} (s={:.3}, t={:.3}): vel mean={:.4}, max={:.4}",
                     step, s, t, v_mean, v_max
                 );
@@ -422,12 +422,12 @@ impl FlowNet {
         let l_mean = lat_flat.iter().sum::<f32>() / lat_flat.len() as f32;
         let l_std = (lat_flat.iter().map(|x| (x - l_mean).powi(2)).sum::<f32>() / lat_flat.len() as f32).sqrt();
         if step == 0 {
-            eprintln!("[FlowNet-Step0] final latent first 8: {:?}", &lat_flat[..8.min(lat_flat.len())]);
-            eprintln!("[FlowNet-Step0] mean={:.4}, std={:.4}", l_mean, l_std);
+            log::debug!("[FlowNet-Step0] final latent first 8: {:?}", &lat_flat[..8.min(lat_flat.len())]);
+            log::debug!("[FlowNet-Step0] mean={:.4}, std={:.4}", l_mean, l_std);
             // Python: first 8: [-1.7723137, -0.8588331, 0.23708725, 1.6371508, -1.6427871, 1.103927, -1.926453, 1.8970976]
             // Python: mean=-0.051385, std=1.170856
         } else {
-            eprintln!("[FlowNet] final latent: mean={:.4}, std={:.4}", l_mean, l_std);
+            log::debug!("[FlowNet] final latent: mean={:.4}, std={:.4}", l_mean, l_std);
         }
 
         Ok(current)
@@ -449,7 +449,7 @@ impl FlowNet {
         // DIAGNOSTIC: Log input projection output at step 0
         if s_val < 0.01 {
             let h_flat: Vec<f32> = h.flatten_all()?.to_vec1()?;
-            eprintln!("[FlowNet-Step0] after input_proj first 8: {:?}", &h_flat[..8.min(h_flat.len())]);
+            log::debug!("[FlowNet-Step0] after input_proj first 8: {:?}", &h_flat[..8.min(h_flat.len())]);
         }
 
         // Embed start time (s) with time_embed_0
@@ -461,11 +461,11 @@ impl FlowNet {
         if s_val < 0.01 {
             let te_s_flat: Vec<f32> = time_emb_s.flatten_all()?.to_vec1()?;
             let te_t_flat: Vec<f32> = time_emb_t.flatten_all()?.to_vec1()?;
-            eprintln!(
+            log::debug!(
                 "[FlowNet-Step0] time_embed_s (s=0) first 8: {:?}",
                 &te_s_flat[..8.min(te_s_flat.len())]
             );
-            eprintln!(
+            log::debug!(
                 "[FlowNet-Step0] time_embed_t (t=1) first 8: {:?}",
                 &te_t_flat[..8.min(te_t_flat.len())]
             );
@@ -480,11 +480,11 @@ impl FlowNet {
             let te_flat: Vec<f32> = time_emb_avg.flatten_all()?.to_vec1()?;
             let te_mean = te_flat.iter().sum::<f32>() / te_flat.len() as f32;
             let te_max = te_flat.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-            eprintln!(
+            log::debug!(
                 "[FlowNet] s={:.3}, t={:.3}: avg_time_emb mean={:.6}, max={:.4}",
                 s_val, t_val, te_mean, te_max
             );
-            eprintln!("[FlowNet-Step0] avg_time_emb first 8: {:?}", &te_flat[..8.min(te_flat.len())]);
+            log::debug!("[FlowNet-Step0] avg_time_emb first 8: {:?}", &te_flat[..8.min(te_flat.len())]);
         }
 
         // Python: y = t_combined + c (time only added to conditioning, NOT to x!)
@@ -494,7 +494,7 @@ impl FlowNet {
         // DIAGNOSTIC: Log combined conditioning at step 0
         if s_val < 0.01 {
             let cc_flat: Vec<f32> = cond_combined.flatten_all()?.to_vec1()?;
-            eprintln!(
+            log::debug!(
                 "[FlowNet-Step0] cond_combined (c + time) first 8: {:?}",
                 &cc_flat[..8.min(cc_flat.len())]
             );
@@ -510,7 +510,7 @@ impl FlowNet {
                 let h_mean = h_flat.iter().sum::<f32>() / h_flat.len() as f32;
                 let h_max = h_flat.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let h_min = h_flat.iter().cloned().fold(f32::INFINITY, f32::min);
-                eprintln!(
+                log::debug!(
                     "[FlowNet] after ResBlock 0: mean={:.4}, range=[{:.4}, {:.4}]",
                     h_mean, h_min, h_max
                 );
@@ -524,7 +524,7 @@ impl FlowNet {
             let v_mean = v_flat.iter().sum::<f32>() / v_flat.len() as f32;
             let v_min = v_flat.iter().cloned().fold(f32::INFINITY, f32::min);
             let v_max = v_flat.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-            eprintln!(
+            log::debug!(
                 "[FlowNet] velocity after FinalLayer: mean={:.4}, range=[{:.4}, {:.4}]",
                 v_mean, v_min, v_max
             );
