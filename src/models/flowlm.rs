@@ -48,7 +48,7 @@ fn dump_npy(dir: &Path, name: &str, tensor: &Tensor) -> Result<()> {
     f.write_all(&bytes).map_err(|e| candle_core::Error::Msg(e.to_string()))?;
     let mean: f32 = flat.iter().sum::<f32>() / flat.len() as f32;
     let std = (flat.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / flat.len() as f32).sqrt();
-    eprintln!(
+    log::debug!(
         "  {}: shape=({},) mean={:.6} std={:.6} first4=[{:.6},{:.6},{:.6},{:.6}]",
         name,
         flat.len(),
@@ -262,15 +262,15 @@ impl FlowLM {
 
         // Debug: print loaded weights for verification
         if let Ok(vals) = emb_mean.to_vec1::<f32>() {
-            eprintln!("[FlowLM] emb_mean first 8: {:?}", &vals[..8.min(vals.len())]);
+            log::debug!("[FlowLM] emb_mean first 8: {:?}", &vals[..8.min(vals.len())]);
         }
         if let Ok(vals) = emb_std.to_vec1::<f32>() {
-            eprintln!("[FlowLM] emb_std first 8: {:?}", &vals[..8.min(vals.len())]);
+            log::debug!("[FlowLM] emb_std first 8: {:?}", &vals[..8.min(vals.len())]);
         }
         if let Ok(vals) = bos_emb.to_vec1::<f32>() {
-            eprintln!("[FlowLM] bos_emb first 8: {:?}", &vals[..8.min(vals.len())]);
+            log::debug!("[FlowLM] bos_emb first 8: {:?}", &vals[..8.min(vals.len())]);
             let mean: f32 = vals.iter().sum::<f32>() / vals.len() as f32;
-            eprintln!("[FlowLM] bos_emb mean: {:.6}", mean);
+            log::debug!("[FlowLM] bos_emb mean: {:.6}", mean);
         }
 
         Ok(Self {
@@ -361,7 +361,7 @@ impl FlowLM {
                         self.kv_caches[i].set(k.clone(), v.clone());
                     }
                 }
-                eprintln!(
+                log::debug!(
                     "[FlowLM] Phase 1: loaded v2 voice KV state ({} layers, {} positions)",
                     state.layers.len(),
                     self.cache_seq_len()
@@ -370,14 +370,14 @@ impl FlowLM {
                 let voice_emb = voice.embedding().unsqueeze(0)?;
                 let voice_emb = voice_emb.broadcast_as((batch_size, voice_emb.dim(1)?, voice_emb.dim(2)?))?;
 
-                eprintln!("[FlowLM] Phase 1: Processing voice embeddings");
-                eprintln!("[FlowLM] voice embedding shape: {:?}", voice_emb.dims());
+                log::debug!("[FlowLM] Phase 1: Processing voice embeddings");
+                log::debug!("[FlowLM] voice embedding shape: {:?}", voice_emb.dims());
 
                 // Diagnostic: Check voice embedding stats
                 let v_flat: Vec<f32> = voice_emb.flatten_all()?.to_vec1()?;
                 let v_mean = v_flat.iter().sum::<f32>() / v_flat.len() as f32;
                 let v_std = (v_flat.iter().map(|x| (x - v_mean).powi(2)).sum::<f32>() / v_flat.len() as f32).sqrt();
-                eprintln!("[FlowLM] voice emb: mean={:.6}, std={:.4}", v_mean, v_std);
+                log::debug!("[FlowLM] voice emb: mean={:.6}, std={:.4}", v_mean, v_std);
 
                 // Run voice through transformer (populates KV cache positions 0-124)
                 let mut hidden = voice_emb;
@@ -389,31 +389,31 @@ impl FlowLM {
                         let h_mean = h_flat.iter().sum::<f32>() / h_flat.len() as f32;
                         let h_std =
                             (h_flat.iter().map(|x| (x - h_mean).powi(2)).sum::<f32>() / h_flat.len() as f32).sqrt();
-                        eprintln!("[FlowLM] after layer {}: mean={:.6}, std={:.4}", i, h_mean, h_std);
+                        log::debug!("[FlowLM] after layer {}: mean={:.6}, std={:.4}", i, h_mean, h_std);
                     }
                 }
                 let _ = self.final_norm.forward(&hidden)?;
 
-                eprintln!("[FlowLM] Voice processed, KV cache size: {}", self.cache_seq_len());
+                log::debug!("[FlowLM] Voice processed, KV cache size: {}", self.cache_seq_len());
             }
         }
 
         // Phase 2: Process text embeddings (appends to KV cache)
         // This matches Python's _generate() text prompting step
-        eprintln!("[FlowLM] Phase 2: Processing text embeddings");
-        eprintln!("[FlowLM] text embeddings shape: {:?}", text_embeddings.dims());
+        log::debug!("[FlowLM] Phase 2: Processing text embeddings");
+        log::debug!("[FlowLM] text embeddings shape: {:?}", text_embeddings.dims());
 
         // Diagnostic: Check text embedding stats
         let t_flat: Vec<f32> = text_embeddings.flatten_all()?.to_vec1()?;
         let t_mean = t_flat.iter().sum::<f32>() / t_flat.len() as f32;
         let t_std = (t_flat.iter().map(|x| (x - t_mean).powi(2)).sum::<f32>() / t_flat.len() as f32).sqrt();
-        eprintln!("[FlowLM] text emb: mean={:.6}, std={:.4}", t_mean, t_std);
+        log::debug!("[FlowLM] text emb: mean={:.6}, std={:.4}", t_mean, t_std);
 
         let mut hidden = text_embeddings;
 
         // Diagnostic: Log RoPE offset for text processing
         let text_rope_offset = self.cache_seq_len();
-        eprintln!("[FlowLM] text RoPE offset: {} (should be voice seq len)", text_rope_offset);
+        log::debug!("[FlowLM] text RoPE offset: {} (should be voice seq len)", text_rope_offset);
 
         for (i, layer) in self.layers.iter().enumerate() {
             hidden = layer.forward(&hidden, &self.rotary, Some(&mut self.kv_caches[i]), None)?;
@@ -422,7 +422,7 @@ impl FlowLM {
                 let h_flat: Vec<f32> = hidden.flatten_all()?.to_vec1()?;
                 let h_mean = h_flat.iter().sum::<f32>() / h_flat.len() as f32;
                 let h_std = (h_flat.iter().map(|x| (x - h_mean).powi(2)).sum::<f32>() / h_flat.len() as f32).sqrt();
-                eprintln!("[FlowLM] text after layer {}: mean={:.6}, std={:.4}", i, h_mean, h_std);
+                log::debug!("[FlowLM] text after layer {}: mean={:.6}, std={:.4}", i, h_mean, h_std);
             }
         }
         let text_final_hidden = self.final_norm.forward(&hidden)?;
@@ -431,24 +431,24 @@ impl FlowLM {
         let tf_flat: Vec<f32> = text_final_hidden.flatten_all()?.to_vec1()?;
         let tf_mean = tf_flat.iter().sum::<f32>() / tf_flat.len() as f32;
         let tf_std = (tf_flat.iter().map(|x| (x - tf_mean).powi(2)).sum::<f32>() / tf_flat.len() as f32).sqrt();
-        eprintln!("[FlowLM] text final hidden: mean={:.6}, std={:.4}", tf_mean, tf_std);
+        log::debug!("[FlowLM] text final hidden: mean={:.6}, std={:.4}", tf_mean, tf_std);
 
-        eprintln!("[FlowLM] Text processed, KV cache size: {}", self.cache_seq_len());
+        log::debug!("[FlowLM] Text processed, KV cache size: {}", self.cache_seq_len());
 
         // Step 2: Autoregressive latent generation
         // Estimate max generation length: ~12.5 frames per second of speech
         // Roughly 1 second of audio per 10-12 words
         let num_words = token_ids.dim(1)?;
         let max_gen_len = (num_words as f32 * 5.0 + 30.0) as usize; // Allow more frames (~45 for short phrases)
-        eprintln!("[FlowLM] starting autoregressive generation, max_len={}", max_gen_len);
+        log::debug!("[FlowLM] starting autoregressive generation, max_len={}", max_gen_len);
 
         // Debug: check BOS projection
         let bos_test = self.bos_emb.clone().unsqueeze(0)?.unsqueeze(0)?; // [1, 1, 32]
         let bos_proj = self.input_linear.forward(&bos_test)?;
         if let Ok(vals) = bos_proj.flatten_all()?.to_vec1::<f32>() {
-            eprintln!("[FlowLM] BOS projected first 8: {:?}", &vals[..8.min(vals.len())]);
+            log::debug!("[FlowLM] BOS projected first 8: {:?}", &vals[..8.min(vals.len())]);
             let mean: f32 = vals.iter().sum::<f32>() / vals.len() as f32;
-            eprintln!("[FlowLM] BOS projected mean: {:.6}", mean);
+            log::debug!("[FlowLM] BOS projected mean: {:.6}", mean);
         }
 
         // Use same defaults as Python reference:
@@ -469,7 +469,7 @@ impl FlowLM {
         let dump_dir = std::env::var("DUMP_STEP0").ok().map(std::path::PathBuf::from);
         if let Some(ref dir) = dump_dir {
             std::fs::create_dir_all(dir).ok();
-            eprintln!("--- Dumping step 0 intermediates to {} ---", dir.display());
+            log::debug!("--- Dumping step 0 intermediates to {} ---", dir.display());
         }
 
         // Start with BOS embedding
@@ -482,7 +482,7 @@ impl FlowLM {
                 let lat_mean = lat_flat.iter().sum::<f32>() / lat_flat.len() as f32;
                 let lat_std =
                     (lat_flat.iter().map(|x| (x - lat_mean).powi(2)).sum::<f32>() / lat_flat.len() as f32).sqrt();
-                eprintln!(
+                log::debug!(
                     "[LATENT] Rust step={}: mean={:.6}, std={:.6}, first 8: {:?}",
                     step,
                     lat_mean,
@@ -502,7 +502,7 @@ impl FlowLM {
 
             if let Some(dir) = step_dump {
                 if step > 0 {
-                    eprintln!("--- Step {} intermediates ---", step);
+                    log::debug!("--- Step {} intermediates ---", step);
                 }
                 dump_npy(dir, &format!("step{}_input_linear", step), &step_hidden.flatten_all()?)?;
             }
@@ -527,7 +527,7 @@ impl FlowLM {
                 let h_flat: Vec<f32> = last_hidden.flatten_all()?.to_vec1()?;
                 let h_mean = h_flat.iter().sum::<f32>() / h_flat.len() as f32;
                 let h_std = (h_flat.iter().map(|x| (x - h_mean).powi(2)).sum::<f32>() / h_flat.len() as f32).sqrt();
-                eprintln!(
+                log::debug!(
                     "[FlowLM] step {} hidden: mean={:.6}, std={:.4}, first 8: {:?}",
                     step,
                     h_mean,
@@ -545,7 +545,7 @@ impl FlowLM {
 
             // Log EOS at every step for trajectory analysis
             if step % 10 == 0 || step == 0 || eos_val > eos_threshold - 1.0 || (36..=42).contains(&step) {
-                eprintln!(
+                log::debug!(
                     "[EOS-TRAJ] step={:3}, eos_logit={:7.4}, threshold={}",
                     step, eos_val, eos_threshold
                 );
@@ -556,23 +556,23 @@ impl FlowLM {
                     let h_std = (h_flat.iter().map(|x| (x - h_mean).powi(2)).sum::<f32>() / h_flat.len() as f32).sqrt();
                     let h_min = h_flat.iter().cloned().fold(f32::INFINITY, f32::min);
                     let h_max = h_flat.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-                    eprintln!(
+                    log::debug!(
                         "[EOS-DEBUG] step={}, hidden: mean={:.4}, std={:.4}, min={:.4}, max={:.4}",
                         step, h_mean, h_std, h_min, h_max
                     );
-                    eprintln!("[EOS-DEBUG] step={}, hidden first 8: {:?}", step, &h_flat[..8]);
+                    log::debug!("[EOS-DEBUG] step={}, hidden first 8: {:?}", step, &h_flat[..8]);
                 }
             }
 
             if step >= min_gen_steps && eos_val > eos_threshold && eos_step.is_none() {
-                eprintln!("[FlowLM] EOS detected at step {}, logit={:.4}", step, eos_val);
+                log::debug!("[FlowLM] EOS detected at step {}, logit={:.4}", step, eos_val);
                 eos_step = Some(step);
             }
 
             // Check if we should stop (only after min_gen_steps)
             if let Some(eos) = eos_step {
                 if step >= eos + frames_after_eos {
-                    eprintln!("[FlowLM] stopping after {} frames post-EOS", frames_after_eos);
+                    log::debug!("[FlowLM] stopping after {} frames post-EOS", frames_after_eos);
                     break;
                 }
             }
@@ -597,22 +597,22 @@ impl FlowLM {
             current_latent = next_normalized;
 
             if step % 10 == 0 {
-                eprintln!("[FlowLM] step {}/{}, eos_logit={:.4}", step, max_gen_len, eos_val);
+                log::debug!("[FlowLM] step {}/{}, eos_logit={:.4}", step, max_gen_len, eos_val);
             }
         }
 
         if eos_step.is_none() {
-            eprintln!("[FlowLM] WARNING: reached max length without EOS");
+            log::debug!("[FlowLM] WARNING: reached max length without EOS");
         }
 
-        eprintln!("[FlowLM] generated {} latent frames", all_latents.len());
+        log::debug!("[FlowLM] generated {} latent frames", all_latents.len());
 
         // Log EOS trajectory summary for debugging
         if !eos_logits.is_empty() {
             let eos_max = eos_logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
             let eos_min = eos_logits.iter().cloned().fold(f32::INFINITY, f32::min);
             let eos_mean = eos_logits.iter().sum::<f32>() / eos_logits.len() as f32;
-            eprintln!(
+            log::debug!(
                 "[EOS-SUMMARY] min={:.4}, max={:.4}, mean={:.4}, count={}",
                 eos_min,
                 eos_max,
@@ -627,7 +627,7 @@ impl FlowLM {
         }
 
         let latents = Tensor::cat(&all_latents, 1)?;
-        eprintln!("[FlowLM] final latents shape: {:?}", latents.dims());
+        log::debug!("[FlowLM] final latents shape: {:?}", latents.dims());
 
         Ok(latents)
     }

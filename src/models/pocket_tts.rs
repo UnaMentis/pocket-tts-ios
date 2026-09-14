@@ -135,13 +135,13 @@ impl PocketTTSModel {
 
         let count = tensors.len();
         if count > 0 {
-            eprintln!(
+            log::debug!(
                 "[PocketTTS] Loaded {} noise tensors from {:?} for {}",
                 count, noise_dir, phrase_id
             );
             self.noise_tensors = Some(tensors);
         } else {
-            eprintln!(
+            log::warn!(
                 "[PocketTTS] WARNING: No noise tensors found for {} in {:?}",
                 phrase_id, noise_dir
             );
@@ -247,11 +247,11 @@ impl PocketTTSModel {
     /// which has higher latency but uses NON-CAUSAL transformer attention for
     /// potentially different audio characteristics.
     pub fn synthesize(&mut self, text: &str) -> std::result::Result<Vec<f32>, PocketTTSError> {
-        eprintln!("[PocketTTS] synthesize called with text len: {}", text.len());
+        log::debug!("[PocketTTS] synthesize called with text len: {}", text.len());
 
         // Tokenize text
         let token_ids = self.tokenizer.encode(text)?;
-        eprintln!("[PocketTTS] tokenized to {} tokens: {:?}", token_ids.len(), token_ids);
+        log::debug!("[PocketTTS] tokenized to {} tokens: {:?}", token_ids.len(), token_ids);
 
         // Create tensor
         let token_tensor = Tensor::from_vec(
@@ -260,7 +260,7 @@ impl PocketTTSModel {
             &self.device,
         )
         .map_err(|e| PocketTTSError::InferenceFailed(e.to_string()))?;
-        eprintln!("[PocketTTS] token tensor shape: {:?}", token_tensor.dims());
+        log::debug!("[PocketTTS] token tensor shape: {:?}", token_tensor.dims());
 
         // Get voice embedding
         let voice = if let Some(ref custom) = self.custom_voice {
@@ -268,7 +268,7 @@ impl PocketTTSModel {
         } else {
             self.voice_bank.get(self.config.voice_index as usize)
         };
-        eprintln!("[PocketTTS] voice embedding loaded: {}", voice.is_some());
+        log::debug!("[PocketTTS] voice embedding loaded: {}", voice.is_some());
 
         // Reset caches for new sequence
         self.flowlm.reset_cache();
@@ -277,7 +277,7 @@ impl PocketTTSModel {
         // Reference implementation uses lsd_decode_steps = 1 (consistency model)
         // Single step is sufficient as the model is trained with consistency distillation
         let num_flow_steps = 1;
-        eprintln!(
+        log::debug!(
             "[PocketTTS] generating latents with {} flow step (consistency model)",
             num_flow_steps
         );
@@ -291,7 +291,7 @@ impl PocketTTSModel {
             .flowlm
             .generate_latents(&token_tensor, voice, num_flow_steps, self.config.temperature, seed, noise_ref)
             .map_err(|e| PocketTTSError::InferenceFailed(format!("FlowLM: {}", e)))?;
-        eprintln!("[PocketTTS] latents shape: {:?}", latents.dims());
+        log::debug!("[PocketTTS] latents shape: {:?}", latents.dims());
 
         // DIAGNOSTIC: Log latent statistics to verify FlowLM output quality
         let latents_flat: Vec<f32> = latents
@@ -304,7 +304,7 @@ impl PocketTTSModel {
         let lat_min = latents_flat.iter().cloned().fold(f32::INFINITY, f32::min);
         let lat_std =
             (latents_flat.iter().map(|x| (x - lat_mean).powi(2)).sum::<f32>() / latents_flat.len() as f32).sqrt();
-        eprintln!(
+        log::debug!(
             "[PocketTTS] latent stats: mean={:.4}, std={:.4}, min={:.4}, max={:.4}",
             lat_mean, lat_std, lat_min, lat_max
         );
@@ -319,12 +319,12 @@ impl PocketTTSModel {
         // Decode to audio using streaming mode with batch transformer
         // IMPORTANT: The decoder transformer uses NON-CAUSAL attention, so it must
         // process the full sequence at once (not frame-by-frame with KV cache)
-        eprintln!("[PocketTTS] decoding with Mimi (batch transformer, streaming SEANet)...");
+        log::debug!("[PocketTTS] decoding with Mimi (batch transformer, streaming SEANet)...");
         let audio = self
             .mimi
             .forward_streaming(&latents)
             .map_err(|e| PocketTTSError::InferenceFailed(format!("Mimi: {}", e)))?;
-        eprintln!("[PocketTTS] audio tensor shape: {:?}", audio.dims());
+        log::debug!("[PocketTTS] audio tensor shape: {:?}", audio.dims());
 
         // Note: Amplitude scaling is no longer needed after fixing SEANet to use batch mode
         // which produces correct amplitude (~0.4-0.5) matching Python's streaming output
@@ -336,12 +336,12 @@ impl PocketTTSModel {
         // Debug: check amplitude to verify audio has signal
         let audio_max = audio_vec.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
         let audio_mean = audio_vec.iter().map(|s| s.abs()).sum::<f32>() / audio_vec.len() as f32;
-        eprintln!(
+        log::debug!(
             "[PocketTTS] final audio samples: {} (expect ~78720 for test phrase)",
             audio_vec.len()
         );
-        eprintln!("[PocketTTS] audio max amplitude: {:.4} (expect > 0.01)", audio_max);
-        eprintln!("[PocketTTS] audio mean amplitude: {:.4}", audio_mean);
+        log::debug!("[PocketTTS] audio max amplitude: {:.4} (expect > 0.01)", audio_max);
+        log::debug!("[PocketTTS] audio mean amplitude: {:.4}", audio_mean);
 
         Ok(audio_vec)
     }
@@ -577,7 +577,7 @@ impl PocketTTSModel {
         let latents = Tensor::from_vec(latents_f32.to_vec(), (1, num_frames, latent_dim), &self.device)
             .map_err(|e| PocketTTSError::InferenceFailed(e.to_string()))?;
 
-        eprintln!("[PocketTTS] decode_latents: input shape {:?}", latents.dims());
+        log::debug!("[PocketTTS] decode_latents: input shape {:?}", latents.dims());
 
         // Decode with Mimi (batch transformer, streaming SEANet)
         let audio = self
@@ -589,7 +589,7 @@ impl PocketTTSModel {
         let audio = audio.squeeze(0).map_err(|e| PocketTTSError::InferenceFailed(e.to_string()))?;
         let audio_vec: Vec<f32> = audio.to_vec1().map_err(|e| PocketTTSError::InferenceFailed(e.to_string()))?;
 
-        eprintln!("[PocketTTS] decode_latents: output {} samples", audio_vec.len());
+        log::debug!("[PocketTTS] decode_latents: output {} samples", audio_vec.len());
 
         Ok(audio_vec)
     }
@@ -599,11 +599,11 @@ impl PocketTTSModel {
         &mut self,
         text: &str,
     ) -> std::result::Result<(Vec<f32>, Vec<f32>, [usize; 3]), PocketTTSError> {
-        eprintln!("[PocketTTS] synthesize_with_latents called with text len: {}", text.len());
+        log::debug!("[PocketTTS] synthesize_with_latents called with text len: {}", text.len());
 
         // Tokenize text
         let token_ids = self.tokenizer.encode(text)?;
-        eprintln!("[PocketTTS] tokenized to {} tokens: {:?}", token_ids.len(), token_ids);
+        log::debug!("[PocketTTS] tokenized to {} tokens: {:?}", token_ids.len(), token_ids);
 
         // Create tensor
         let token_tensor = Tensor::from_vec(
@@ -644,7 +644,7 @@ impl PocketTTSModel {
             .to_vec1()
             .map_err(|e| PocketTTSError::InferenceFailed(e.to_string()))?;
 
-        eprintln!("[PocketTTS] latents shape: {:?}", latent_shape);
+        log::debug!("[PocketTTS] latents shape: {:?}", latent_shape);
 
         // Denormalize latents before passing to Mimi
         let latents = self
@@ -675,7 +675,7 @@ impl PocketTTSModel {
         dump_dir: &std::path::Path,
         dump_frames: usize,
     ) -> std::result::Result<Vec<f32>, PocketTTSError> {
-        eprintln!("[PocketTTS] synthesize_with_mimi_dump");
+        log::debug!("[PocketTTS] synthesize_with_mimi_dump");
 
         let token_ids = self.tokenizer.encode(text)?;
         let token_tensor = Tensor::from_vec(

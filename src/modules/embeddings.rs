@@ -29,8 +29,8 @@ impl TextEmbedding {
                 let first8: Vec<f32> = vals.iter().take(8).cloned().collect();
                 let mean: f32 = vals.iter().sum::<f32>() / vals.len() as f32;
                 let std: f32 = (vals.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / vals.len() as f32).sqrt();
-                eprintln!("[TextEmbed] first 8: {:?}", first8);
-                eprintln!("[TextEmbed] mean: {:.6}, std: {:.4}", mean, std);
+                log::debug!("[TextEmbed] first 8: {:?}", first8);
+                log::debug!("[TextEmbed] mean: {:.6}, std: {:.4}", mean, std);
             }
         }
 
