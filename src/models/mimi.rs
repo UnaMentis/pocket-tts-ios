@@ -439,6 +439,7 @@ struct DecoderTransformerLayer {
     /// Context window for causal attention mask
     context: usize,
     // Streaming state (KV cache)
+    position: usize,
     k_cache: Option<Tensor>,
     v_cache: Option<Tensor>,
 }
@@ -474,6 +475,7 @@ impl DecoderTransformerLayer {
             num_heads,
             head_dim,
             context,
+            position: 0,
             k_cache: None,
             v_cache: None,
         })
@@ -652,8 +654,8 @@ impl DecoderTransformerLayer {
         let (batch, seq, dim) = x.dims3()?;
         let device = x.device();
 
-        // Get current cache length (for RoPE offset)
-        let offset = self.k_cache.as_ref().map_or(0, |k| k.dim(2).unwrap_or(0));
+        // Absolute positions keep advancing after the bounded KV cache fills.
+        let offset = self.position;
 
         // Self-attention
         let h = self.norm1.forward(x)?;
@@ -682,31 +684,14 @@ impl DecoderTransformerLayer {
             _ => (k, v.clone()),
         };
 
-        // Trim KV cache to context window to prevent unbounded growth
-        // and to match Python's circular buffer behavior
-        let cache_len = k_full.dim(2)?;
-        let (k_ctx, v_ctx) = if cache_len > self.context {
-            let start = cache_len - self.context;
-            (k_full.narrow(2, start, self.context)?, v_full.narrow(2, start, self.context)?)
-        } else {
-            (k_full.clone(), v_full.clone())
-        };
-        self.k_cache = Some(k_ctx.clone());
-        self.v_cache = Some(v_ctx.clone());
-
-        // Build causal + context mask for streaming
-        // Q positions: offset..offset+seq
-        // K positions: the positions stored in the (trimmed) cache
-        // For each query at absolute position q_pos, it can attend to
-        // key at absolute position k_pos if:
-        //   k_pos <= q_pos AND (q_pos - k_pos) < context
-        // Since we've already trimmed to context, we just need the causal part.
-        let kv_len = k_ctx.dim(2)?;
+        // Early queries still need older keys; apply the window before trimming
+        // the history retained for the next chunk.
+        let kv_len = k_full.dim(2)?;
         let mask = Self::build_streaming_causal_mask(seq, kv_len, offset, self.context, device)?;
 
         // Compute attention
         let scale = (self.head_dim as f64).sqrt();
-        let attn = q.matmul(&k_ctx.transpose(2, 3)?)?;
+        let attn = q.matmul(&k_full.transpose(2, 3)?)?;
         let attn = (attn / scale)?;
 
         // Apply mask
@@ -714,7 +699,12 @@ impl DecoderTransformerLayer {
         let attn = mask.broadcast_as(attn.shape())?.where_cond(&attn, &neg_inf)?;
 
         let attn = candle_nn::ops::softmax(&attn, 3)?;
-        let attn_out = attn.matmul(&v_ctx)?;
+        let attn_out = attn.matmul(&v_full)?;
+
+        let retained = kv_len.min(self.context);
+        self.k_cache = Some(k_full.narrow(2, kv_len - retained, retained)?.contiguous()?);
+        self.v_cache = Some(v_full.narrow(2, kv_len - retained, retained)?.contiguous()?);
+        self.position += seq;
 
         // Reshape back
         let attn_out = attn_out.permute((0, 2, 1, 3))?;
@@ -752,7 +742,7 @@ impl DecoderTransformerLayer {
         let q_pos = Tensor::from_vec(q_positions, (q_len, 1), device)?;
 
         // Absolute positions of key tokens in the cache
-        // After trimming, cache holds the last kv_len positions ending at offset + q_len - 1
+        // Keys end at offset + q_len - 1, including the current chunk.
         let k_start = (offset + q_len).saturating_sub(kv_len);
         let k_positions: Vec<f32> = (0..kv_len).map(|j| (k_start + j) as f32).collect();
         let k_pos = Tensor::from_vec(k_positions, (1, kv_len), device)?;
@@ -773,6 +763,7 @@ impl DecoderTransformerLayer {
 
     /// Reset the KV cache
     fn reset_cache(&mut self) {
+        self.position = 0;
         self.k_cache = None;
         self.v_cache = None;
     }
@@ -1559,7 +1550,11 @@ impl MimiDecoder {
         let std = (flat.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / flat.len() as f32).sqrt();
         eprintln!(
             "[Mimi] {}: mean={:.4}, std={:.4}, range=[{:.4}, {:.4}]",
-            name, mean, std, min_val, max_val
+            name,
+            mean,
+            std,
+            min_val,
+            max_val
         );
         Ok(())
     }
