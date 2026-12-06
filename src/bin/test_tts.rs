@@ -738,10 +738,7 @@ fn run_mimi_from_latents(model_dir: &Path, latents_path: &Path, output_path: &Pa
     file.read_to_end(&mut latents_data).expect("Failed to read latents");
 
     // Convert bytes to f32 (little-endian)
-    let latents_f32: Vec<f32> = latents_data
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        .collect();
+    let latents_f32: Vec<f32> = latents_data.as_chunks::<4>().0.iter().map(|&b| f32::from_le_bytes(b)).collect();
 
     // Determine shape from file size
     // Python saves [44, 32] for standard test phrase

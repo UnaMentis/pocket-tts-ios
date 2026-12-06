@@ -53,13 +53,8 @@ pub fn samples_to_bytes(samples: &[f32]) -> Vec<u8> {
 
 /// Convert raw bytes back to f32 samples
 pub fn bytes_to_samples(bytes: &[u8]) -> Vec<f32> {
-    bytes
-        .chunks_exact(4)
-        .map(|chunk| {
-            let arr: [u8; 4] = chunk.try_into().unwrap();
-            f32::from_le_bytes(arr)
-        })
-        .collect()
+    // `as_chunks` drops a trailing partial chunk, same as `chunks_exact`.
+    bytes.as_chunks::<4>().0.iter().map(|&arr| f32::from_le_bytes(arr)).collect()
 }
 
 /// Resample audio to a different sample rate
