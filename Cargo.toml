@@ -24,7 +24,7 @@ safetensors = "0.4"
 regex = "1.10"
 
 # SentencePiece tokenization (required for proper subword tokens)
-sentencepiece = "0.12"
+sentencepiece = "0.14"
 
 # Audio processing
 hound = "3.5"

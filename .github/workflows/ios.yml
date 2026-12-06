@@ -20,7 +20,7 @@ on:
 jobs:
   build-xcframework:
     name: Build XCFramework
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -69,7 +69,7 @@ jobs:
 
   validate-bindings:
     name: Validate Swift Bindings
-    runs-on: macos-14
+    runs-on: macos-15
     needs: build-xcframework
     steps:
       - uses: actions/checkout@v4
